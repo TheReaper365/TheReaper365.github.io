@@ -188,6 +188,8 @@
 #hall .card2 { position: relative; } #hall .card2 .rep { position: absolute; top: 6px; right: 6px; background: rgba(5,6,13,0.6); }
 #hall .card2 { display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
 #hall .card2 .thumb { width: 100%; border: 0; border-radius: 0; }
+#evBanner { display: block; margin: 0 auto 10px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--gold); background: rgba(255,194,71,0.12); color: var(--gold); font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.04em; text-align: center; }
+#evBanner[hidden] { display: none; }
 #hall .tap { cursor: pointer; } #hall .tap:active { filter: brightness(1.25); }
 #shipView { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; background: radial-gradient(ellipse at 50% 38%, #1a2140 0%, #070912 70%); padding: calc(10px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px)); overflow: hidden; }
 #shipView[hidden] { display: none; }
@@ -758,6 +760,7 @@ body.calm #tauntBtn.on { animation: none; background: rgba(255, 40, 40, 0.3); bo
       <span class="hint">Swipe left or right to pick your ship</span>
     </div>
     <div class="card" id="card">
+      <div id="evBanner" hidden></div>
       <h1 id="ttl">Redshift <span>Warp</span></h1>
       <span class="label" style="margin-top: -6px; color: var(--gold)">Taxi 962</span>
       <p id="desc">Fly the belt, catch stars and survive the alien fleet. Every level gets tougher, and each one ends with a jump to hyperspace.</p>
@@ -4685,7 +4688,7 @@ function freshState() {
     playing: false, phase: 'belt', phaseT: 0, beltT: 0, level: 1, encounter: 0, nextAt: ENCOUNTER_EVERY, phaseStart: 0,
     stars: 0, tier: 0, wLevel: 0, score: 0, perfect: true, actives: {}, boosts: {},
     cells: 1, unlocked: ['arc'], rollAxis: 'x', magicInv: { dup: 0, mag: 0, frz: 0, met: 0, warp: 0, titan: 0, hyp: 0, emp: 0 }, paused: false, lv: null, magicT: 14, metT: 0, magic: { dup: 0, mag: 0, frz: 0, met: 0, warp: 0, titan: 0, hyp: 0, emp: 0 }, lives: 4, hull: 100, held: 0, combo: 0, comboTimer: 0, speed: 28, time: 0,
-    spawnT: 0.4, starT: 0.2, orbT: 10, invuln: 1.2, shield: 0, shieldMax: 6, shake: 0, rollT: 0, rollCd: 0, deflT: 0, deflCd: 0, rollDir: 1, fwarp: 0, fwarpCharge: 0, fwarpCd: 0, charge: 0, polarity: 0, doomLevel: 0, blizz: 0, blizzard: 0, chillCd: 0, feastM: 0,
+    spawnT: 0.4, starT: 0.2, orbT: 10, invuln: 1.2, shield: 0, shieldMax: 6, shake: 0, rollT: 0, rollCd: 0, dodgeT: 0, rollQ: 0, deflT: 0, deflCd: 0, rollDir: 1, fwarp: 0, fwarpCharge: 0, fwarpCd: 0, charge: 0, polarity: 0, doomLevel: 0, blizz: 0, blizzard: 0, chillCd: 0, feastM: 0,
     chase: null, lock: null, rush: null, hunter: null, weaponsOff: false, jumpT: 0, jumpFrom: 30,
     autoSh: 0, shOn: false, starIdle: 99, empCharge: 0,
     w: { mCd: 0, mMax: 6, bombs: 2, oCd: 0, oT: 0 }
@@ -4844,6 +4847,11 @@ function renderPhase() {
     $('phasefill').style.width = clamp((r.total - left) / r.total * 100, 0, 100) + '%';
     $('phaseSub').textContent = left + ' fighters left';
     setHint(null);
+  } else if ((ph === 'ace' || ph === 'aceDeath') && state.ace) {
+    $('phaseName').textContent = state.ace.name;
+    $('phasefill').style.width = (Math.max(0, state.ace.hp / state.ace.max) * 100) + '%';
+    $('phaseSub').textContent = ph === 'aceDeath' ? 'Last will' : 'Enemy ace';
+    setHint(null);
   } else if (ph === 'evade' && state.hunter) {
     $('phaseName').textContent = 'Missile lock';
     $('phasefill').style.width = ((1 - state.hunter.close) * 100) + '%';
@@ -4929,8 +4937,114 @@ function endRush() {
   addScore(300 * state.level);
   comms([['P', 'Wave down.', 'P5'], ['H', 'Good shooting, 962.', 'H4']]);
   if (swarmOnly() && state.encounter >= swarmCount()) { state.phase = 'interlude'; banner('His army is broken', 'Here comes the boss.', 2.2); later(2000, showBoostChoice); }
-  else if (state.encounter >= swarmCount()) { state.phase = 'interlude'; banner('Wave cleared', 'Something is jamming your systems...'); later(1700, startEvade); }
+  else if (state.encounter >= swarmCount()) { state.phase = 'interlude'; banner('Wave cleared', 'Something fast is closing in...'); later(1700, startAce); }
   else toBelt(['Wave cleared', swarmOnly() ? 'Swarm ' + (state.encounter + 1) + ' of ' + swarmCount() + ' incoming.' : state.encounter === 1 ? 'Ambush incoming in a few seconds.' : 'Next swarm in 5 seconds.']);
+}
+/* ---------- Rival Ace: a young, less evolved version of this level's boss, right before the missile run ---------- */
+// It strafes and fires, never dives at you. Every third of its big missiles plays a slow-motion dodge.
+// When it is beaten it fires its last missiles (more on later levels) and blows up behind them in slow motion.
+const SLOW = { k: 1, hold: 0, to: 1 };
+function slowMo(k, secs) { if (reduceMotion) return; SLOW.to = k; SLOW.hold = secs; }
+function slowTick(rdt) { if (SLOW.hold > 0) SLOW.hold -= rdt; const tgt = SLOW.hold > 0 ? SLOW.to : 1; SLOW.k += (tgt - SLOW.k) * Math.min(1, rdt * (tgt < SLOW.k ? 14 : 5)); if (Math.abs(SLOW.k - 1) < 0.01 && !(SLOW.hold > 0)) SLOW.k = 1; return SLOW.k; }
+function buildAce(L) {
+  const g = new THREE.Group(), extra = { parts: [], shieldScale: [1, 1, 1], shieldColor: new THREE.Color(0x4fd7ff) };
+  const o = buildMonster(L, g, extra), body = g.children[0], R = o.R || 4;
+  // less evolved: stubby limbs, a few not grown in yet, a dimmer glow
+  let k = 0;
+  (body ? body.children.slice() : []).forEach(function (c) { if (c.position.length() > R * 0.42) { k++; if (k % 4 === 0) c.visible = false; else c.scale.multiplyScalar(0.62); c.position.multiplyScalar(0.86); } });
+  g.traverse(function (m) { if (m.material && m.material.emissiveIntensity != null && !m.material.userData.aceDim) { m.material.userData.aceDim = true; m.material.emissiveIntensity *= 0.65; } });
+  const size = 2.6 / R; g.scale.setScalar(size);
+  return { group: g, anim: o.anim, R: 2.7, name: 'Young ' + MON_TITLES[(L - 1) % 30] };
+}
+function aceCount() { return Math.min(6, Math.max(1, state.level)); }
+function startAce() {
+  if (!state.playing) return;
+  const L = state.level, a = buildAce(L);
+  a.group.position.set(0, 3, -130); scene.add(a.group);
+  const hp = Math.max(30, Math.round(450 * Math.pow(1.75, L - 1) * (L >= 4 ? laserBoost() * 1.05 : 1) * 0.12));
+  state.ace = Object.assign(a, { hp: hp, max: hp, t: 0, shotT: 2.2, mainT: 3.4, mainN: 0, flashT: 0 });
+  state.phase = 'ace'; state.phaseT = 0; state.weaponsOff = false; renderGear(); renderSpecials();
+  banner('Enemy ace: ' + a.name, 'A young ' + MON_TITLES[(L - 1) % 30] + ' is hunting you. Shoot it down and dodge its missiles.', 3);
+  sfx.alarm(); renderPhase();
+}
+function removeAce() { const A = state.ace; if (!A) return; if (A.group.parent) scene.remove(A.group); disposeOwn(A.group); (A.lw || []).forEach(function (h) { scene.remove(h.mesh); disposeOwn(h.mesh); }); state.ace = null; }
+function aceEntry() { const A = state.ace; return A && !A.dying && !A.enter ? { type: 'ace', e: A, p: A.group.position, r: A.R } : null; }
+function hitAce(A, dmg, at) {
+  if (A.dying) return; A.hp -= dmg; A.flashT = 0.08;
+  if (Math.random() < 0.5) burst(at, GOLD, 6, 5, 0.25);
+  if (A.hp <= 0) { A.hp = 0; aceLastWill(); }
+  renderPhase();
+}
+function updateAce(dt) {
+  const A = state.ace; if (!A) return; A.t += dt;
+  const p = A.group.position;
+  if (A.t < 2.6) { A.enter = true; p.z += (-34 - p.z) * Math.min(1, dt * 2.2); } else A.enter = false;
+  // strafes and bobs in front of you, always keeping its distance
+  const tx = Math.sin(A.t * 0.75) * LANE.x * 0.62 + Math.sin(A.t * 1.9) * 1.2, ty = 3 + Math.sin(A.t * 1.25) * 1.4;
+  p.x += (tx - p.x) * Math.min(1, dt * 2); p.y += (ty - p.y) * Math.min(1, dt * 2);
+  A.group.rotation.z = -(tx - p.x) * 0.06; A.group.rotation.y = Math.sin(A.t * 0.6) * 0.2;
+  if (A.anim) A.anim(dt, A.t);
+  if (A.flashT > 0) { A.flashT -= dt; A.group.position.x += rand(-0.08, 0.08); }
+  if (A.enter) return;
+  A.shotT -= dt;
+  if (A.shotT <= 0) { A.shotT = Math.max(0.7, 1.6 - state.level * 0.03) + rand(0, 0.5); const from = p.clone(); from.z += 1.5; const v = tmpV.copy(shipPos).sub(from).normalize().multiplyScalar(38 + state.level); enemyShot(from, v); sfx.eshot(); }
+  A.mainT -= dt;
+  if (A.mainT <= 0) {
+    A.mainT = Math.max(2.2, 3.6 - state.level * 0.04); A.mainN++;
+    const from = p.clone(); from.z += 1.5; enemyMissile(from, 15 + state.level * 1.1, 1.0);
+    const s = eshots[eshots.length - 1]; s.ace = true; if (A.mainN % 3 === 0) s.slowDodge = true;
+    sfx.eshot(); toast(A.mainN % 3 === 0 ? 'Big missile incoming!' : 'Missile incoming', 'var(--flare)');
+  }
+  // every third big missile: slow motion, and the taxi slips past it whichever way you're moving
+  for (let i = 0; i < eshots.length; i++) {
+    const s = eshots[i]; if (!s.slowDodge || s.dodgedSlow || s.harmless) continue;
+    const m = s.mesh.position; if (m.z < shipPos.z - 9 || m.distanceTo(shipPos) > 8) continue;
+    s.dodgedSlow = true; s.harmless = true;
+    const dir = Math.abs(JOY.x) > 0.15 ? Math.sign(JOY.x) : (state.rollT > 0 ? state.rollDir : (shipPos.x <= m.x ? -1 : 1));
+    state.rollCd = 0; roll(dir); state.dodgeT = Math.max(state.dodgeT, 0.9);
+    s.vel.x -= dir * 8; s.vel.y += 2; s.turn = 0;
+    slowMo(0.2, 1.2); toast('Dodged! +250', 'var(--ion)'); addScore(250); sfx.dodge();
+  }
+  if (A.t > 50) aceLastWill(); // it never runs away: if you can't finish it, its engines give out
+}
+function aceLastWill() {
+  const A = state.ace; if (!A || A.dying) return;
+  A.dying = true; A.dt = 0; A.fired = false; A.boomed = false; A.lw = []; A.n = aceCount();
+  state.phase = 'aceDeath'; state.phaseT = 0; state.weaponsOff = true;
+  clearList(eshots); bolts.forEach(function (b) { scene.remove(b.mesh); }); bolts.length = 0;
+  ACEC.on = true; ACEC.snap = false; ACEC.mode = 'pan';
+  banner(A.name + ' is going down', A.n > 1 ? 'With its last breath it fires ' + A.n + ' heat-seeking missiles!' : 'With its last breath it fires a heat-seeking missile!', 2.6);
+  sfx.alarm(); renderPhase(); renderGear(); renderSpecials();
+}
+const ACEC = { on: false };
+function aceDeathTick(dt) {
+  const A = state.ace; if (!A) { ACEC.on = false; return; }
+  A.dt += dt; const p = A.group.position;
+  if (!A.boomed) { if (A.anim) A.anim(dt * 2.5, A.t += dt); p.x += rand(-0.1, 0.1); p.y += rand(-0.06, 0.06); if (Math.random() < 0.5) burst(p, Math.random() < 0.5 ? FIRE : GOLD, 4, 5, 0.3); }
+  if (!A.fired && A.dt >= 1.2) {
+    A.fired = true;
+    for (let i = 0; i < A.n; i++) { const h = makeHunter(); h.mesh.position.set(p.x + (i - (A.n - 1) / 2) * 0.9, p.y + rand(-0.4, 0.4), p.z + 1.6); h.mesh.scale.setScalar(1.15); h.mesh.children.forEach(function (c) { if (c.isSprite) c.scale.multiplyScalar(0.5); }); h.mesh.position.x = p.x + (i - (A.n - 1) / 2) * 1.6; h.mesh.position.y += (i % 2 ? 0.9 : -0.6); h.v = new THREE.Vector3((i - (A.n - 1) / 2) * 1.8, (i % 2 ? 1.2 : -0.8), 17); h.mesh.lookAt(tmpV.copy(h.mesh.position).add(h.v)); A.lw.push(h); }
+    burst(p, FIRE, 12, 6, 0.3); sfx.eshot(); state.shake = 0.5;
+    ACEC.mode = 'fire'; ACEC.snap = true; ACEC.c = p.clone(); slowMo(0.18, 2.0);
+  }
+  A.lw.forEach(function (h) { h.mesh.position.addScaledVector(h.v, dt); if (Math.random() < 0.3) emit(h.mesh.position.x, h.mesh.position.y, h.mesh.position.z - 1.4, rand(-0.3, 0.3), rand(-0.3, 0.3), -rand(1, 3), 0.25, FIRE); });
+  if (A.fired && !A.boomed && A.dt >= 1.36) {
+    A.boomed = true; const at = p.clone();
+    burst(at, FIRE, 220, 16, 1.6); burst(at, GOLD, 120, 12, 1.3); burst(at, DUST, 80, 10, 1.4); burst(at, WHITE, 40, 14, 0.5);
+    sfx.bigBoom(); state.shake = 1.0; scene.remove(A.group);
+    addScore(1500 * state.level); STATS.aces = (STATS.aces || 0) + 1;
+  }
+  if (A.dt >= 1.85) {
+    const n = A.n; ACEC.on = false; SLOW.hold = 0; removeAce();
+    startEvade(n, true);
+  }
+}
+function aceCam() {
+  const A = state.ace; if (!A) return null; const p = A.group.position;
+  if (ACEC.mode === 'pan') { const k = clamp(A.dt / 1.0, 0, 1), e = k * k * (3 - 2 * k); return [tmpV.set(lerp(shipPos.x, p.x + 3.2, e), lerp(shipPos.y * 0.3 + 5, p.y + 1.4, e), lerp(shipPos.z + 8.4, p.z + 9, e)), tmpV2.copy(p)]; }
+  // in front of the ace, off to one side, looking back: the missiles streak toward you while it blows apart behind them
+  ACEC.snap = true; const c = ACEC.c, k = clamp((A.dt - 1.2) / 0.65, 0, 1);
+  return [tmpV.set(c.x + 3.0 - k * 0.8, c.y + 1.3, c.z + 13 + k * 2.5), tmpV2.set(c.x - 0.4, c.y + 0.2, c.z + 2 + k * 2)];
 }
 const hunterMat = new THREE.MeshStandardMaterial({ color: 0x9aa3b4, metalness: 0.8, roughness: 0.25, emissive: 0x5a0a0a, emissiveIntensity: 0.8 });
 function makeHunter() {
@@ -4943,15 +5057,15 @@ function makeHunter() {
   m.position.set(rand(-4, 4), 4, 4.2); m.scale.setScalar(0.85); scene.add(m);
   return { mesh: m, light: light, closeT: 0, close: 0, beep: 0 };
 }
-function startEvade() {
+function startEvade(nOver, fromAce) {
   tip('evade');
   state.phase = 'evade'; state.phaseT = 0; state.weaponsOff = true;
   clearList(bolts); clearList(darts); clearList(holes);
-  const nH = Math.min(6, Math.max(1, state.level)), baseDur = Math.max(10, 18 - state.level * 0.8);
+  const nH = nOver || Math.min(6, Math.max(1, state.level)), baseDur = Math.max(10, 18 - state.level * 0.8);
   state.hunter = { ms: [], close: 0, beep: 0, total: nH };
   for (let i = 0; i < nH; i++) { const h = makeHunter(); h.mesh.position.set(rand(-7, 7) * LANE.k, rand(LANE.y1 - 0.5, LANE.y1 + 2.5), 4.0 + rand(0, 0.4)); h.dur = baseDur + i * 0.9; h.off = new THREE.Vector3(rand(-3, 3), rand(-2, 2), 0); h.spin = 0; state.hunter.ms.push(h); }
   const gs = spawn('gold', -Math.min(farZ(), 75)); gs.mesh.position.set(shipPos.x, shipPos.y, gs.mesh.position.z); gs.drift = 0;
-  banner('Weapons compromised', nH === 1 ? 'Grab the golden shield ahead, then weave through the rocks and make the missile hit one.' : nH + ' heat-seeking missiles locked on. Weave through the rocks so they smash into them. An EMP sends them spinning.', 3.6);
+  if (fromAce) banner('Missile lock', (nH === 1 ? 'Its last missile is' : 'Its last ' + nH + ' missiles are') + ' locked on you and its blast fried your weapons. Weave through the rocks so they smash into them.', 3.6); else banner('Weapons compromised', nH === 1 ? 'Grab the golden shield ahead, then weave through the rocks and make the missile hit one.' : nH + ' heat-seeking missiles locked on. Weave through the rocks so they smash into them. An EMP sends them spinning.', 3.6);
   sfx.offline(); renderPhase(); renderGear(); renderSpecials();
 }
 function clearHunters() { const H = state.hunter; if (!H) return; H.ms.forEach(function (h) { scene.remove(h.mesh); disposeOwn(h.mesh); }); state.hunter = null; }
@@ -5157,11 +5271,12 @@ function endJump() {
 }
 
 /* ---------- player actions ---------- */
-const ROLL_T = 0.24; let bankIntent = 0;
+const ROLL_T = 0.15, DODGE_T = 0.27; let bankIntent = 0; // snappy spin; the dodge window stays generous
 function roll(dir) {
-  if (!state.playing || state.rollCd > 0) return;
-  state.rollT = ROLL_T; state.rollCd = ROLL_T; state.rollDir = dir; state.rollAxis = 'x';
-  const qr = modOn('quick') ? 1.3 : 1; shipVel.x += dir * 26 * qr; target.x = clamp(target.x + dir * 3.2 * qr, -LANE.x, LANE.x);
+  if (!state.playing) return;
+  if (state.rollCd > 0) { if (state.rollCd < 0.1) state.rollQ = dir; return; } // tapped a hair early: do it the moment it's ready
+  state.rollQ = 0; state.rollT = ROLL_T; state.dodgeT = DODGE_T; state.rollCd = ROLL_T * 0.75; state.rollDir = dir; state.rollAxis = 'x';
+  const qr = modOn('quick') ? 1.3 : 1; shipVel.x += dir * 32 * qr; target.x = clamp(target.x + dir * 3.6 * qr, -LANE.x, LANE.x);
   sfx.roll();
   if (state.lock && state.lock.t > 0) state.lock.dodged = true;
 }
@@ -5196,7 +5311,7 @@ function deflect() {
 function deflPing(pos) { ricochetSound(); burst(pos, ION, 16, 8, 0.3); burst(pos, WHITE, 6, 5, 0.2); addScore(25); }
 function boostV(dir) {
   if (!state.playing || state.rollCd > 0) return;
-  state.rollT = ROLL_T; state.rollCd = ROLL_T; state.rollDir = dir; state.rollAxis = 'y';
+  state.rollT = ROLL_T; state.dodgeT = DODGE_T; state.rollCd = ROLL_T * 0.75; state.rollDir = dir; state.rollAxis = 'y';
   shipVel.y += dir * 22; target.y = clamp(target.y + dir * 2.2, LANE.y0, LANE.y1);
   sfx.roll();
   if (state.lock && state.lock.t > 0) state.lock.dodged = true;
@@ -5377,7 +5492,7 @@ bindBtn('mute', function () { const pop = $('soundPop'); pop.hidden = !pop.hidde
 syncSound();
 
 function hitShip() {
-  if (!state.playing || state.paused || state.rollT > 0) return false;
+  if (!state.playing || state.paused || state.dodgeT > 0) return false;
   if (state.magic.titan > 0) { burst(shipPos, GOLD, 20, 8, 0.4); return true; }
   if (state.shield > 0) { sfx.block(); burst(shipPos, ION, 40, 8, 0.5); state.shake = 0.25; return true; }
   if (state.shOn && state.autoSh > 0) { state.autoSh = Math.max(0, state.autoSh - SH_HIT); if (state.autoSh <= 0) state.shOn = false; sfx.block(); burst(shipPos, ION, 40, 8, 0.5); state.shake = 0.25; state.invuln = Math.max(state.invuln, 0.25); return true; }
@@ -5929,6 +6044,7 @@ function buildTargets() {
   for (let i = 0; i < objects.length; i++) { const o = objects[i]; if (o.kind === 'rock') T.push({ type: 'rock', e: o, p: o.mesh.position, r: o.r }); }
   for (let i = 0; i < enemies.length; i++) if (!enemies[i].cloak) T.push({ type: 'enemy', e: enemies[i], p: enemies[i].mesh.position, r: enemies[i].r });
   for (let i = 0; i < eshots.length; i++) { const s = eshots[i]; if (s.kind !== 'orb') T.push({ type: 'eshot', e: s, p: s.mesh.position, r: s.r + 0.15 }); }
+  { const ae = aceEntry(); if (ae) T.push(ae); }
   if (boss && !boss.enter && !boss.dying && !(boss.crippled > 0) && !boss.sing) {
     boss.parts.forEach(function (p) { if (!p.dead) T.push(partEntry(p)); });
     // while Vorgaroth's army is attacking, his stand-in target steps aside so your shots reach the swarm
@@ -5957,6 +6073,7 @@ function applyHit(t, dmg, at, src) {
   } else if (t.type === 'enemy') {
     e.hp -= dmg; e.flashT = 0.06;
     if (e.hp <= 0) { if (src === 'ash') { burst(t.p, ASH, 50, 5, 1.3); burst(t.p, ASHEMB, 10, 4, 0.5); } else { if (src === 'fire') { burnSkeleton(t.p.clone()); burst(t.p, BFIRE, 40, 9, 0.8); } else burst(t.p, e.mode === 'brood' ? VIOLET : GREEN, 55, 11, 0.9); burst(t.p, FIRE, 35, 8, 0.8); } sfx.boom(); addScore(e.mode === 'brood' ? 80 : 100); state.lv.aliens++; if (e.onKill) e.onKill(); if (e.ty === 'splitter') spawnMinis(t.p.clone()); removeEntity(enemies, e); renderPhase(); }
+  } else if (t.type === 'ace') { hitAce(e, dmg, at || t.p);
   } else if (t.type === 'eshot') {
     e.hp -= dmg;
     if (e.hp <= 0) { burst(t.p, FIRE, 26, 8, 0.6); sfx.boom(); addScore(e.kind === 'missile' ? 40 : 20); removeEntity(eshots, e); }
@@ -8875,7 +8992,7 @@ function resetGame() {
   clearList(objects); bolts.forEach(function (b) { scene.remove(b.mesh); }); bolts.length = 0;
   clearList(enemies); clearList(chasers); clearList(eshots); clearList(beams); clearList(pmissiles); clearList(holes); clearList(fx); clearLW();
   darts.forEach(function (d) { scene.remove(d.mesh); }); darts.length = 0; clearList(rings); saws.forEach(function (g) { g.visible = false; }); cryoBeam.visible = false;
-  clearHunters();
+  clearHunters(); removeAce(); ACEC.on = false; SLOW.hold = 0; SLOW.k = 1;
   removeBoss();
   Object.assign(state, freshState()); SNAPS.length = 0; rw = null; rwPlay = null; canvas.style.filter = ''; clearPiles(); endDoom(false); endSiphon(false); endChill(); endFeast(); endLaugh(false); endHijack(); $('dread').style.opacity = '0';
   state.lv = newLv(); removeWingmen(); meteors.forEach(function (me) { scene.remove(me.mesh); }); meteors.length = 0;
@@ -8934,7 +9051,7 @@ function gameOver() {
   if (state.level > bestLevel) { const was = bestLevel; bestLevel = state.level; store.set('scBestLevel', String(bestLevel)); if (was < DRONE_UNLOCK && bestLevel >= DRONE_UNLOCK) later(2500, function () { toast('Helper drone unlocked! Set it up in the Garage', 'var(--gold)'); }); }
   $('best').textContent = best.toLocaleString(); $('last').textContent = state.score.toLocaleString(); $('bestLevel').textContent = bestLevel;
   $('ttl').innerHTML = isBest ? 'New <span>best</span>' : (ovModeWasHunt() ? 'Hunt <span>complete</span>' : 'Hull <span>breached</span>');
-  if (!huntEnded) addCoins(Math.floor(Math.max(0, state.score - (state.lv ? state.lv.score0 : 0)) / 80)); huntEnded = false;
+  if (!huntEnded) addCoins(evCoins(Math.floor(Math.max(0, state.score - (state.lv ? state.lv.score0 : 0)) / 80))); huntEnded = false;
   $('desc').textContent = 'You reached level ' + state.level + ' with ' + state.score.toLocaleString() + ' points.' + (isBest ? ' That is a new record.' : ' Your best is ' + best.toLocaleString() + '.');
   if (state.won) { $('ttl').innerHTML = 'Galaxy <span>saved</span>'; $('desc').textContent = 'You defeated Vorgaroth and cleared all ' + MAX_LEVEL + ' levels with ' + state.score.toLocaleString() + ' points. New levels are coming soon. We\u2019ll let you know when they land.'; }
   $('go').textContent = loadCk() ? 'New game from level 1' : 'Fly again'; syncCont(); state.won = false;
@@ -8942,7 +9059,7 @@ function gameOver() {
   setTimeout(function () {
     if (state.playing || run !== myRun) return;
     clearList(chasers); clearList(enemies); clearList(eshots); clearList(beams); clearList(pmissiles); clearList(holes);
-    clearHunters();
+    clearHunters(); removeAce(); ACEC.on = false; SLOW.hold = 0; SLOW.k = 1;
     clearList(objects); clearList(fx); applyMenuScene();
     removeBoss(); drones.forEach(function (d) { d.visible = false; }); saws.forEach(function (g) { g.visible = false; }); photonBeam.visible = photonCore.visible = cryoBeam.visible = false;
     $('panel').hidden = false; $('hud').hidden = true; $('controls').hidden = true; $('weapons').hidden = true; $('specials').hidden = true; $('singBtn').hidden = true; menuOpen = true; $('go').focus();
@@ -9393,7 +9510,7 @@ function updateChase(dt) {
       const from = L.a.mesh.position, to = tmpV2.copy(shipPos);
       if (L.dodged) { if (state.rollAxis === 'y') to.y += -state.rollDir * 2.4; else to.x += -state.rollDir * 2.4; }
       enemyShot(from, to.clone().sub(from).normalize().multiplyScalar(60), { harmless: true, life: 1.2 }); sfx.eshot();
-      if (L.dodged || state.rollT > 0) { c.dodged++; addScore(100); toast('Dodged +100'); sfx.dodge(); }
+      if (L.dodged || state.dodgeT > 0) { c.dodged++; addScore(100); toast('Dodged +100'); sfx.dodge(); }
       else if (state.deflT > 0) {
         c.dodged++; addScore(100); toast('Deflected +100', 'var(--ion)'); deflPing(shipPos.clone());
         enemyShot(shipPos.clone(), from.clone().sub(shipPos).normalize().multiplyScalar(60), { harmless: true, hyp: true, defl: true, life: 3 });
@@ -9603,7 +9720,7 @@ function updateEvade(dt) {
     }
     if (smashed) { blowHunter(i, m.position.clone(), 'rock'); if (!state.hunter) return; continue; }
     if (h.close >= 1) {
-      if (state.rollT > 0) { toast('Shook it off', 'var(--ion)'); sfx.dodge(); h.closeT = h.dur * 0.35; }
+      if (state.dodgeT > 0) { toast('Shook it off', 'var(--ion)'); sfx.dodge(); h.closeT = h.dur * 0.35; }
       else if (state.deflT > 0) { toast('Deflected! Missile pinged off', 'var(--ion)'); deflPing(m.position.clone()); blowHunter(i, m.position.clone(), 'catch'); if (!state.hunter) return; }
       else if (polarityCatching()) { toast('Missile caught by the magnet', '#ff6a6a'); polCapture(m.position.clone(), 'missile', 30); blowHunter(i, m.position.clone(), 'catch'); if (!state.hunter) return; }
       else if (ricochetOn()) { toast('Ricochet! Missile bounced off', '#c8fbff'); ricochetFx(shipPos, 30); blowHunter(i, m.position.clone(), 'catch'); if (!state.hunter) return; }
@@ -9761,7 +9878,7 @@ function updateObjects(dt, ws) {
       else if (o.kind === 'orb') { if (state.shield > 6 && state.shieldMax === 20) { addScore(50); } else { state.autoSh = 100; state.shOn = true; state.starIdle = 0; } burst(m.position, ION, 60, 9, 0.9); sfx.shield(); }
       else {
         if (titan) { burst(m.position, DUST, 50, 10, 1.0); burst(m.position, GOLD, 20, 8, 0.5); sfx.rock(); addScore(30); state.lv.rocks++; }
-        else if (state.rollT > 0) continue;
+        else if (state.dodgeT > 0) continue;
         else if (shieldUp()) { burst(m.position, DUST, 40, 8, 0.9); addScore(50); hitShip(); }
         else if (state.invuln <= 0) { burst(m.position, DUST, 60, 9, 1.3); hitShip(); }
         else continue;
@@ -9902,6 +10019,8 @@ function step(dt) {
     else if (ph === 'chase') updateChase(wdt);
     else if (ph === 'rush') updateRush(wdt);
     else if (ph === 'evade') updateEvade(wdt);
+    else if (ph === 'ace') updateAce(wdt);
+    else if (ph === 'aceDeath') aceDeathTick(dt);
     else if (ph === 'boss') updateBoss(wdt);
     else if (ph === 'jump') updateJump(dt);
     if (state.comboTimer > 0) { state.comboTimer -= dt; if (state.comboTimer <= 0) { state.combo = 0; $('combo').textContent = ''; } }
@@ -9913,6 +10032,8 @@ function step(dt) {
     if (state.empCharge < 1 && !(state.magic.emp > 0) && ph !== 'jump') state.empCharge = Math.min(1, state.empCharge + dt / EMP_RECHARGE);
     if (state.rollT > 0) state.rollT -= dt;
     if (state.rollCd > 0) state.rollCd -= dt;
+    if (state.dodgeT > 0) state.dodgeT -= dt;
+    if (state.rollQ && !(state.rollCd > 0)) roll(state.rollQ);
     if (state.deflT > 0) { state.deflT -= dt; if (state.deflT <= 0 && state.deflQ) { state.deflQ = false; deflect(); } }
     if (state.deflCd > 0) state.deflCd -= dt;
     if (voltT > 0) voltT -= dt;
@@ -10009,7 +10130,7 @@ function step(dt) {
   }
   if (deflGlow) { const o = state.deflT > 0 ? 0.55 + Math.sin(state.time * 40) * 0.15 : 0; deflGlow.material.opacity += (o - deflGlow.material.opacity) * Math.min(1, dt * 18); }
   { const db = $('deflBtn'); if (db) { const cd = Math.max(0, state.deflCd || 0); $('deflFill').style.transform = 'scaleY(' + (cd > 0 ? cd / DEFL_CD : 0) + ')'; db.classList.toggle('cool', cd > 0 && !(state.deflT > 0)); db.classList.toggle('on', state.deflT > 0); } }
-  const rp = state.rollT > 0 ? (1 - Math.pow(state.rollT / ROLL_T, 2.2)) * Math.PI * 2 : 0;
+  const rp = state.rollT > 0 ? (1 - Math.pow(state.rollT / ROLL_T, 2.6)) * Math.PI * 2 : 0;
   shipRig.rotation.z = state.rollAxis === 'y' ? 0 : -state.rollDir * rp;
   // deflect: the same barrel roll as breaking and evading, a full spin around the ship's nose
   if (state.deflT > 0 && !shipDef.staffBlock) { const u = Math.min(1, (DEFL_T - state.deflT) / 0.3); shipRig.rotation.z += -(state.deflDir || 1) * (1 - Math.pow(1 - u, 2.2)) * Math.PI * 2; }
@@ -10068,7 +10189,8 @@ function step(dt) {
   const portrait = camera.aspect < 1;
   let camT, look;
   // aim below the ship so it sits in the open space above the Garage panel
-  if (ACT.on) { const cl = actionCam(); camT = cl[0]; look = cl[1]; }
+  if (ACEC.on && state.ace) { const cl = aceCam(); camT = cl[0]; look = cl[1]; }
+  else if (ACT.on) { const cl = actionCam(); camT = cl[0]; look = cl[1]; }
   else if (INTRO.on) { const cl = introCam(); camT = cl[0]; look = cl[1]; }
   else if (garageOpen) { const side = !portrait && stage.clientHeight < 560 ? 2.1 : 0; camT = tmpV.set(side, side ? 2.0 : 1.5, portrait ? 6.6 : 5.6); look = tmpV2.set(side, portrait ? -1.1 : (side ? 0.9 : -0.6), 0); }
   else if (menuOpen) { camT = tmpV.set(0, 2.2, 6.4); look = tmpV2.set(0, portrait ? 0.1 : 0.6, 0); }
@@ -10095,6 +10217,7 @@ function step(dt) {
   camera.position.lerp(camT, 1 - Math.pow(wantCock ? 0.00002 : 0.02, dt));
   if (INTRO.on && INTRO.snap) { camera.position.copy(camT); INTRO.snap = false; }
   if (ACT.on && ACT.snap) { camera.position.copy(camT); ACT.snap = false; }
+  if (ACEC.on && ACEC.snap) { camera.position.copy(camT); ACEC.snap = false; }
   if (state.shake > 0 && !reduceMotion) { const sk = state.shake * (boss && boss.sing ? 0.45 : 1); camera.position.x += (Math.random() - 0.5) * sk; camera.position.y += (Math.random() - 0.5) * sk; }
   state.shake = Math.max(0, state.shake - dt * 1.6);
   camera.lookAt(look);
@@ -10125,7 +10248,7 @@ function frame() {
   if (PREFS.lowPower) { lpSkip = !lpSkip; if (lpSkip) return; }
   const raw = clock.getDelta(), dt = Math.min(raw, 1 / 30);
   dnbTick();
-  if (!state.paused) step(dt);
+  if (!state.paused) step(dt * slowTick(dt));
   else if (state.paused === 'rewinding' && rwPlay) rewindTick(dt);
   updateDrone(state.paused ? 0 : dt); updateAimRet(); if (!state.paused) updateGrenades(dt);
   if (composer) composer.render(); else renderer.render(scene, camera);
@@ -10738,6 +10861,26 @@ function loadJ(k, d) { try { const v = JSON.parse(store.get(k, 'null')); return 
 const WALLET = loadJ('scWallet', { coins: 0, gems: 0 });
 function saveWallet() { store.set('scWallet', JSON.stringify(WALLET)); renderWallet(); }
 function fmtK(n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : n.toLocaleString(); }
+// ---- Live events: switched on from the Firebase console (Firestore > config > event), no app update needed ----
+// Fields: on (boolean), kind ("double_coins" or "bonus_gems"), title (text shown on the menu), ends (timestamp)
+let EVENT = null;
+function evActive(kind) { return !!(EVENT && EVENT.on && (!EVENT.ends || Date.now() < EVENT.ends) && (!kind || EVENT.kind === kind || EVENT.kind === 'both')); }
+function evCoins(n) { return evActive('double_coins') ? n * 2 : n; }
+function evGems(n) { return evActive('bonus_gems') ? Math.round(n * 1.5) : n; }
+function evShow() {
+  const b = $('evBanner'); if (!b) return;
+  if (!evActive()) { b.hidden = true; return; }
+  const left = EVENT.ends ? Math.max(0, EVENT.ends - Date.now()) : 0, hrs = Math.ceil(left / 3600000);
+  const what = EVENT.kind === 'bonus_gems' ? '+50% gems on every pack' : EVENT.kind === 'both' ? 'Double coins + 50% bonus gems' : 'Double coins from every level and boss';
+  b.textContent = (EVENT.title ? String(EVENT.title).slice(0, 40) + ': ' : 'Event: ') + what + (left ? ' · ' + (hrs > 48 ? Math.ceil(hrs / 24) + ' days left' : hrs + 'h left') : '');
+  b.hidden = false;
+}
+function evFetch() {
+  if (!cloudOn()) return;
+  try { window.StarCloud.use('db').then(function (db) { return db.doc('config/event').get(); }).then(function (d) { EVENT = d && d.exists ? d.data() : null; evShow(); }, function () {}); } catch (e) {}
+}
+setTimeout(evFetch, 3000); setInterval(function () { if (!document.hidden) evFetch(); }, 600000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) evFetch(); });
 function addCoins(n) { WALLET.coins = Math.max(0, Math.round(WALLET.coins + n)); saveWallet(); }
 function addGems(n) { WALLET.gems = Math.max(0, Math.round(WALLET.gems + n)); saveWallet(); }
 function renderWallet() { if ($('wCoinN')) { $('wCoinN').textContent = fmtK(WALLET.coins); $('wGemN').textContent = fmtK(WALLET.gems); } }
@@ -10881,7 +11024,7 @@ function packCard(k) { return function (p, i) { const n = i + 1; let art = '<spa
 const COIN_PACKS = [[5000, 50], [15000, 120], [50000, 350]];
 function openShop() {
   const free = adLeft('freegems', 1);
-  let h = '<h2>Shop</h2><div class="wallrow">' + COIN_I + fmtK(WALLET.coins) + GEM_I + fmtK(WALLET.gems) + '</div><div class="lab2">Gems</div><div class="shopg">';
+  let h = '<h2>Shop</h2><div class="wallrow">' + COIN_I + fmtK(WALLET.coins) + GEM_I + fmtK(WALLET.gems) + '</div>' + (evActive('bonus_gems') ? '<p style="color: var(--gold); font-weight: 700; margin: 4px 0 8px">Event: +50% gems on every gem pack</p>' : '') + '<div class="lab2">Gems</div><div class="shopg">';
   h += '<div class="shopc"><i class="cgem big"></i><b>15 gems</b><small>Daily free package</small><button class="btn main" data-shop="free"' + (free <= 0 ? ' disabled' : '') + '>' + (free > 0 ? 'Watch ad' : 'Tomorrow') + '</button></div>';
   h += GEM_PACKS.map(packCard('g')).join('') + '</div>';
   h += '<div class="lab2">Coins</div><div class="shopg">' + COIN_IAP.map(packCard('c')).join('') + '</div><div class="lab2">Trade gems for coins</div><div class="shopg">' + COIN_PACKS.map(function (c, i) { return '<div class="shopc"><i class="ccoin big"></i><b>' + fmtK(c[0]) + ' coins</b><small>Trade gems</small><button class="btn main" data-shop="coin:' + i + '">' + GEM_I + c[1] + '</button></div>'; }).join('') + '</div>';
@@ -10893,7 +11036,7 @@ function openShop() {
     else if (v[0] === 'dru') { droneBuy(v[1]); openShop(); }
     else if (v[0] === 'coin') { const c = COIN_PACKS[+v[1]]; if (pay({ gems: c[1] })) { addCoins(c[0]); toast('+' + fmtK(c[0]) + ' coins', 'var(--gold)'); openShop(); } }
     else { const g = GEM_PACKS.find(function (x) { return x[0] === v[1]; }), c = COIN_IAP.find(function (x) { return x[0] === v[1]; }), P = g || c, isG = !!g; if (!P) return;
-      if (window.StarStore && window.StarStore.buy) { try { window.StarStore.buy(P[0], function () { if (isG) addGems(P[1]); else addCoins(P[1]); toast('+' + P[1].toLocaleString() + (isG ? ' gems' : ' coins'), isG ? '#4fd7ff' : 'var(--gold)'); openShop(); }); } catch (er) {} } else toast('Packets can be bought in the App Store version', 'var(--dim)'); }
+      if (window.StarStore && window.StarStore.buy) { try { window.StarStore.buy(P[0], function () { const amt = isG ? evGems(P[1]) : P[1]; if (isG) addGems(amt); else addCoins(amt); toast('+' + amt.toLocaleString() + (isG ? ' gems' : ' coins'), isG ? '#4fd7ff' : 'var(--gold)'); openShop(); }); } catch (er) {} } else toast('Packets can be bought in the App Store version', 'var(--dim)'); }
   }); });
   onSheet('shBoxes', openGear); onSheet('shDone', closeSheet);
 }
@@ -10981,7 +11124,7 @@ function startHunt(L) {
 }
 function huntWin() {
   const H = state.hunt, b = bounty(H.L); state.hunt = null;
-  addCoins(b.coins); addGems(b.gems); STATS.bosses++; saveStats();
+  addCoins(evCoins(b.coins)); addGems(b.gems); STATS.bosses++; saveStats();
   state.paused = 'stats'; ovMode = 'hunt'; $('ovCard').classList.remove('lvdone');
   $('ovTitle').innerHTML = 'Bounty <span>collected</span>';
   $('ovSub').textContent = bossNameFor(H.L) + ' is down.';
