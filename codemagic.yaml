@@ -1,0 +1,75 @@
+# Codemagic builds the iPhone app in the cloud (no Mac needed) and sends it to TestFlight.
+workflows:
+  ios-testflight:
+    name: Redshift Warp - TestFlight
+    instance_type: mac_mini_m2          # free tier: 500 min / month
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Redshift Warp  # the API key you saved in Codemagic (Key ID GM3W43DYZ5)
+    environment:
+      ios_signing:
+        provisioning_profiles:
+          - redshift-store       # the App Store profile saved in Codemagic
+        certificates:
+          - redshift-dist        # the Apple Distribution certificate Codemagic made
+      node: 22
+      xcode: latest
+      vars:
+        ADMOB_APP_ID: ca-app-pub-3940256099942544~1458002511   # Google TEST app id. Swap for the real one at launch.
+    triggering:
+      events: []                        # builds only when you press "Start new build"
+    scripts:
+      - name: Install packages
+        script: npm install
+      - name: Build the offline game folder (www)
+        script: npm run prepare-web
+      - name: Create / update the iOS project
+        script: |
+          if [ ! -d ios ]; then npx cap add ios; fi
+          npx cap sync ios
+      - name: App icon (uses icon.png if it is there)
+        script: |
+          if [ -f icon.png ]; then mkdir -p assets && cp icon.png assets/icon.png; fi
+          if [ -f assets/icon.png ]; then npx capacitor-assets generate --ios --iconBackgroundColor '#05060d'; else echo "No assets/icon.png yet - using the default icon"; fi
+      - name: App settings (portrait only, ads, privacy text)
+        script: |
+          PL=ios/App/App/Info.plist
+          PB=/usr/libexec/PlistBuddy
+          $PB -c "Delete :UISupportedInterfaceOrientations" $PL || true
+          $PB -c "Add :UISupportedInterfaceOrientations array" $PL
+          $PB -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationPortrait" $PL
+          $PB -c "Delete :UISupportedInterfaceOrientations~ipad" $PL || true
+          $PB -c "Add :UISupportedInterfaceOrientations~ipad array" $PL
+          $PB -c "Add :UISupportedInterfaceOrientations~ipad:0 string UIInterfaceOrientationPortrait" $PL
+          $PB -c "Delete :UIRequiresFullScreen" $PL || true
+          $PB -c "Add :UIRequiresFullScreen bool true" $PL
+          $PB -c "Delete :CFBundleDisplayName" $PL || true
+          $PB -c "Add :CFBundleDisplayName string Redshift Warp" $PL
+          $PB -c "Delete :ITSAppUsesNonExemptEncryption" $PL || true
+          $PB -c "Add :ITSAppUsesNonExemptEncryption bool false" $PL
+          $PB -c "Delete :GADApplicationIdentifier" $PL || true
+          $PB -c "Add :GADApplicationIdentifier string $ADMOB_APP_ID" $PL
+          $PB -c "Delete :NSUserTrackingUsageDescription" $PL || true
+          $PB -c "Add :NSUserTrackingUsageDescription string This lets Redshift Warp show you ads that are more relevant. The game works the same either way." $PL
+          $PB -c "Delete :SKAdNetworkItems" $PL || true
+          $PB -c "Add :SKAdNetworkItems array" $PL
+          $PB -c "Add :SKAdNetworkItems:0 dict" $PL
+          $PB -c "Add :SKAdNetworkItems:0:SKAdNetworkIdentifier string cstr6suwn9.skadnetwork" $PL
+          echo "Info.plist updated"
+          # iPhone only (no iPad build): the game is made for a phone held upright
+          sed -i '' 's/TARGETED_DEVICE_FAMILY = "1,2";/TARGETED_DEVICE_FAMILY = 1;/g' ios/App/App.xcodeproj/project.pbxproj || true
+          grep -q "TARGETED_DEVICE_FAMILY" ios/App/App.xcodeproj/project.pbxproj || sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = /TARGETED_DEVICE_FAMILY = 1; PRODUCT_BUNDLE_IDENTIFIER = /g' ios/App/App.xcodeproj/project.pbxproj
+          grep -n "TARGETED_DEVICE_FAMILY" ios/App/App.xcodeproj/project.pbxproj || true
+      - name: Signing
+        script: xcode-project use-profiles
+      - name: Build number
+        script: cd ios/App && agvtool new-version -all $((BUILD_NUMBER + 1))
+      - name: Build the app (.ipa)
+        script: xcode-project build-ipa --project "ios/App/App.xcodeproj" --scheme "App"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
